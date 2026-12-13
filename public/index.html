@@ -111,6 +111,13 @@
   }
   .tile.broken .broken-label { display: block; }
 
+  /* ---- even lines: identical 3:4 boxes, each image whole inside its box.
+         Without .even the grid keeps the fitted columns above. ---- */
+  .grid.even { display: grid; grid-template-columns: repeat(var(--cols, 5), minmax(0, 1fr)); align-items: stretch; }
+  .grid.even .tile { aspect-ratio: 3 / 4; min-height: 0; }
+  .grid.even .tile img { height: 100%; object-fit: contain; }
+  .grid.even .empty { grid-column: 1 / -1; }
+
   /* ---- launcher: a wardrobe with one door, Abi's. It hinges on the left
          and opens the closet. Blues all round: a navy-to-cobalt door, a
          bright blue cornice and handle, a soft blue light on the floor. ---- */
@@ -502,6 +509,11 @@
   .up-url { flex: 1; height: 38px; padding: 0 12px; background: var(--bg-input);
     border: 1px solid var(--border-subtle); border-radius: var(--radius-input);
     color: var(--text-primary); font-family: var(--font-sans); font-size: 13px; outline: none; }
+  /* the link box: one line for one link, taller once a list is pasted in */
+  textarea.up-url { display: block; padding: 10px 12px; line-height: 16px; resize: none;
+    white-space: pre; overflow: hidden; }
+  textarea.up-url.many { height: 132px; overflow: auto; }
+  .up-progress { position: sticky; top: 0; z-index: 1; color: var(--text-primary); }
   .up-url::placeholder { color: var(--text-quiet); }
   .up-url:focus { border-color: var(--accent); }
   .up-drop-actions { display: flex; gap: 8px; justify-content: center; margin-top: 10px; }
@@ -617,6 +629,7 @@
     <!-- viewing -->
     <div class="tb-group">
       <button class="btn tb" id="btnOrder" title="Cycle image order"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/></svg><span class="ord" id="ordLabel">Custom</span></button>
+      <button class="btn tb" id="btnLook"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg><span class="lbl" id="lookLbl">Even</span></button>
       <button class="btn tb" id="btnVault" title="Switch between the closet and the Stash"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg><span class="lbl" id="vaultLbl">Stash</span></button>
     </div>
     <!-- out of the closet -->
@@ -720,7 +733,7 @@
       <h3 id="upTitle">Upload to the Stash</h3>
       <div class="up-note" id="upNote">Kept in the Stash, hit <b>Save</b> afterward to bake them in.</div>
       <div class="up-urlrow">
-        <input id="upUrl" class="up-url" type="text" placeholder="Paste an image URL, or Ctrl+V the image itself…" autocomplete="off" spellcheck="false">
+        <textarea id="upUrl" class="up-url" rows="1" placeholder="Paste a link, a list of links, or Ctrl+V an image…" autocomplete="off" spellcheck="false"></textarea>
         <button class="btn" id="upUrlBtn">Add</button>
       </div>
       <div class="up-drop" id="upDrop">
@@ -1249,6 +1262,7 @@
      closet is dropped from the page, so the next door starts clean. */
   function leaveCloset() {
     if (bkRunning) { toast('Wait for the backup to finish first'); return; }
+    if (listRunning) { toast('Stop the upload first'); return; }
     if (dirty && !confirm('You have unsaved changes in ' + SITE.title + '. Leave without saving them?')) return;
     editing = false;
     section = 'closet';
@@ -1328,8 +1342,9 @@
     // lay down the tracks, then deal tiles across them: 0,1,2,3,4 / 0,1,2,3,4 ...
     const nCols = colCount();
     lastCols = nCols;
+    grid.style.setProperty('--cols', nCols);
     const cols = [];
-    for (let c = 0; c < nCols; c++) {
+    for (let c = 0; !evenLines && c < nCols; c++) {
       const col = document.createElement('div');
       col.className = 'gcol';
       grid.appendChild(col);
@@ -1365,7 +1380,7 @@
         else toggleImage(item.i);
       });
 
-      cols[slot % nCols].appendChild(tile);
+      (evenLines ? grid : cols[slot % nCols]).appendChild(tile);
     });
     updateCount();
   }
@@ -1661,7 +1676,10 @@
     upResults.innerHTML = '';
     upModal.classList.remove('hidden');
   }
-  function closeUpload() { upModal.classList.add('hidden'); }
+  function closeUpload() {
+    if (listRunning) { toast('Still uploading. Press Stop first, or let it finish'); return; }
+    upModal.classList.add('hidden');
+  }
 
   function addResult(text, cls) {
     const row = document.createElement('div');
@@ -1741,6 +1759,7 @@
 
   // items: array of { src: File|urlString, name }
   async function processItems(items) {
+    if (listRunning) { toast('A list is already uploading'); return; }
     if (!items.length) { toast('Nothing to upload'); return; }
     if (!presetReady()) return;
     const keep = uploadMode === 'keep' || uploadMode === 'vault';
@@ -1824,11 +1843,127 @@
     processItems(items);
   }
 
-  function handleUrl(raw) {
-    const url = (raw || '').trim();
-    if (!/^https?:\/\//i.test(url)) { toast('Enter an image URL'); return; }
-    const name = (url.split('/').pop() || 'image').split('?')[0] || 'image';
-    processItems([{ src: url, name }]);
+  // ---- paste a whole list of links ----
+  /* Two or more links go through here. They upload one at a time and land in
+     the closet in the order they were pasted. One progress line instead of a
+     row per image; only the failures get a row. Share keeps its per-image
+     rows, since the codes are the point there. */
+  let listRunning = false;
+  let listStop = false;
+  const LIST_GIVE_UP = 5;            // this many failures in a row means something is wrong
+
+  // every link in a block of text: one per line, or split by spaces or commas
+  function linksIn(text) {
+    return String(text || '').split(/\s+|[,;](?=https?:)/i)
+      .map(s => s.replace(/^["'<(]+/, '').replace(/["'>,;]+$/, ''))
+      .filter(s => /^https?:\/\/[^\s/]+\/./i.test(s));
+  }
+  function linkItem(url) {
+    return { src: url, name: (url.split('/').pop() || 'image').split('?')[0] || 'image' };
+  }
+
+  function sizeUpUrl() {
+    const n = linksIn(upUrl.value).length;
+    upUrl.classList.toggle('many', /\n/.test(upUrl.value) || n > 1);
+    document.getElementById('upUrlBtn').textContent = n > 1 ? 'Add ' + n : 'Add';
+  }
+
+  function addLinks(text) {
+    if (listRunning) { toast('A list is already uploading'); return false; }
+    const found = linksIn(text);
+    if (!found.length) { toast('Enter an image URL'); return false; }
+    const links = Array.from(new Set(found));
+    if (links.length === 1) processItems([linkItem(links[0])]);
+    else if (uploadMode !== 'keep' && uploadMode !== 'vault') processItems(links.map(linkItem));
+    else uploadList(links, found.length - links.length);
+    return true;
+  }
+
+  // the same two tries processItems makes, with a limit so one stuck image can't hold up the rest
+  async function uploadLink(it, toCloset) {
+    const limit = p => {
+      let t;
+      return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(new Error('took too long')), 120000); })])
+        .finally(() => clearTimeout(t));
+    };
+    try {
+      return await limit(uploadOne(it.src, toCloset, it.name));
+    } catch (err) {
+      if (!hotlinkBlocked(err && err.message)) throw err;
+      return limit(fetchAsFile(it.src, it.name).then(f => uploadOne(f, toCloset, it.name)));
+    }
+  }
+
+  async function uploadList(links, repeats) {
+    if (!presetReady()) return;
+    const vault = uploadMode === 'vault';
+    const tag = !vault && activeTag !== 'All' && activeTag !== HIDDEN_TAG ? activeTag : '';
+    const failed = [];
+    let done = 0, ok = 0, inRow = 0, last = null, gaveUp = false;
+    listRunning = true; listStop = false;
+
+    const row = addResult('', 'pending');
+    row.classList.add('up-progress');
+    const text = document.createElement('span');
+    const btn = document.createElement('button');
+    btn.className = 'btn soft up-copy';
+    btn.textContent = 'Stop';
+    btn.addEventListener('click', () => { listStop = true; btn.disabled = true; btn.textContent = 'Stopping\u2026'; });
+    row.append(text, btn);
+    const say = () => {
+      text.textContent = ok + ' of ' + links.length + ' uploaded'
+        + (failed.length ? ', ' + failed.length + ' failed' : '');
+    };
+    say();
+
+    // each one goes straight after the one before it, so the pasted order holds
+    const put = (list, url) => { list.splice(last === null ? 0 : list.indexOf(last) + 1, 0, url); };
+
+    try {
+      for (const link of links) {
+        if (listStop) break;
+        const it = linkItem(link);
+        try {
+          const url = await uploadLink(it, !vault);
+          if (vault) put(VAULT, url);
+          else {
+            put(IMAGES, url);
+            if (tag) put(TAGS[tag] = TAGS[tag] || [], url);
+          }
+          last = url; ok++; inRow = 0; dirty = true;
+        } catch (e) {
+          failed.push(link); inRow++;
+          addResult(it.name + ': ' + ((e && e.message) || 'failed'), 'err');
+        }
+        done++;
+        say();
+        if (inRow >= LIST_GIVE_UP && done < links.length) { gaveUp = true; break; }
+      }
+    } finally {
+      listRunning = false;
+    }
+
+    const left = failed.concat(links.slice(done));
+    row.classList.remove('pending');
+    text.textContent = (gaveUp ? 'Stopped after ' + LIST_GIVE_UP + ' failures in a row. ' : (done < links.length ? 'Stopped. ' : ''))
+      + ok + ' of ' + links.length + ' uploaded'
+      + (failed.length ? ', ' + failed.length + ' failed' : '')
+      + (done < links.length ? ', ' + (links.length - done) + ' not tried' : '') + '.'
+      + (repeats ? ' Skipped ' + repeats + ' repeated ' + (repeats === 1 ? 'link.' : 'links.') : '')
+      + (ok ? ' Close this and hit Save to keep them.' : '');
+    btn.remove();
+    if (left.length) {
+      const again = document.createElement('button');
+      again.className = 'btn soft up-copy';
+      again.textContent = 'Copy the ' + left.length + ' left';
+      again.addEventListener('click', () =>
+        copyText(left.join('\n')).then(() => toast('Copied, paste them back in to try again'), () => toast('Copy failed')));
+      row.appendChild(again);
+    }
+    if (ok) {
+      applySearch(); renderGrid(); renderTagBar(); updateBars();
+      toast(ok + ' uploaded, Save to bake ' + (ok === 1 ? 'it' : 'them') + ' in');
+    }
   }
 
   // ---- mouseover editor ----
@@ -1961,6 +2096,25 @@
   window.addEventListener('resize', () => {
     if (colCount() !== lastCols && !grid.classList.contains('hidden')) renderGrid();
   });
+  // ---- gallery layout: even lines (the default) or fitted columns ----
+  // a viewing choice, so it is remembered in this browser and never needs a Save
+  const LOOK_KEY = 'abi-closet-look';
+  let evenLines = true;
+  try { evenLines = localStorage.getItem(LOOK_KEY) !== 'fitted'; } catch (e) { /* storage blocked: start even */ }
+  const btnLook = document.getElementById('btnLook');
+  function showLook() {
+    grid.classList.toggle('even', evenLines);
+    document.getElementById('lookLbl').textContent = evenLines ? 'Even' : 'Fitted';
+    btnLook.title = evenLines ? 'Even lines. Click for fitted columns' : 'Fitted columns. Click for even lines';
+  }
+  btnLook.addEventListener('click', () => {
+    evenLines = !evenLines;
+    try { localStorage.setItem(LOOK_KEY, evenLines ? 'even' : 'fitted'); } catch (e) { /* only this visit, then */ }
+    showLook(); renderGrid();
+    toast(evenLines ? 'Even lines' : 'Fitted columns');
+  });
+  showLook();
+
   btnOrder.addEventListener('click', cycleOrder);
   btnMoveUp.addEventListener('click', () => nudgePicks(-1));
   btnMoveDown.addEventListener('click', () => nudgePicks(1));
@@ -1999,7 +2153,7 @@
 
   // a Save is a download, so warn before the tab closes on unsaved work
   window.addEventListener('beforeunload', e => {
-    if (!dirty) return;
+    if (!dirty && !listRunning) return;
     e.preventDefault();
     e.returnValue = '';
     return '';
@@ -2027,8 +2181,10 @@
   ['dragenter','dragover'].forEach(ev => upDrop.addEventListener(ev, e => { e.preventDefault(); upDrop.classList.add('dragover'); }));
   ['dragleave','drop'].forEach(ev => upDrop.addEventListener(ev, e => { e.preventDefault(); upDrop.classList.remove('dragover'); }));
   upDrop.addEventListener('drop', e => { if (e.dataTransfer.files) handleFiles(e.dataTransfer.files); });
-  document.getElementById('upUrlBtn').addEventListener('click', () => { handleUrl(upUrl.value); upUrl.value = ''; });
-  upUrl.addEventListener('keydown', e => { if (e.key === 'Enter') { handleUrl(upUrl.value); upUrl.value = ''; } });
+  const submitLinks = () => { if (addLinks(upUrl.value)) { upUrl.value = ''; sizeUpUrl(); } };
+  document.getElementById('upUrlBtn').addEventListener('click', submitLinks);
+  upUrl.addEventListener('input', sizeUpUrl);
+  upUrl.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitLinks(); } });
   document.addEventListener('paste', e => {
     if (upModal.classList.contains('hidden')) return;
     const items = e.clipboardData && e.clipboardData.items;
@@ -2041,7 +2197,7 @@
       }
     }
     const text = e.clipboardData ? e.clipboardData.getData('text') : '';
-    if (text && /^https?:\/\//i.test(text.trim())) upUrl.value = text.trim();
+    if (e.target !== upUrl && linksIn(text).length) { e.preventDefault(); upUrl.value = text.trim(); sizeUpUrl(); upUrl.focus(); }
   });
 
   function applySearch() {
@@ -2157,6 +2313,7 @@
         ['Search', '', 'Filters by the names you gave and the tags they sit under, not just filenames.'],
         ['Tags', '', 'Click one to filter. <b>All</b> shows everything except whatever you put in <b>Hidden</b>. All stays pinned on the left; scroll or use ‹ › for the rest.'],
         ['Hidden', '', 'A permanent tag that cannot be deleted. Anything in it drops out of <b>All</b> and off the count. Open the tag to see it.'],
+        ['Layout', '', '<b>Even</b> is same-size boxes in straight lines, <b>Fitted</b> is columns packed against each other. Click to switch; this browser remembers which.'],
         ['Order', '<span class="guide-tag">⇅</span>', 'Cycles <b>Custom</b>, <b>Newest</b> and <b>Oldest</b>. Custom is your own arrangement.']
       ]]],
       [['Arranging', [
@@ -2170,7 +2327,7 @@
         ['Stash', '', 'A second, separate shelf. Keeps everything you put in it but hands back plain codes with no name tag. Own count, own Upload, own Backup.']
       ]],
       ['Adding and keeping', [
-        ['Upload', E, 'Drag files in, choose files or a whole folder, paste an image, or paste an image link. Files keep their filename as their name.'],
+        ['Upload', E, 'Drag files in, choose files or a whole folder, paste an image, or paste one link or a whole list of them. Files keep their filename as their name.'],
         ['Share', '', 'Uploads an image for a quick shareable link without adding it to ' + where + ' at all.'],
         ['Save', '', 'Writes your changes to the site. They stick, on every device. Nothing is kept until you press it.'],
         ['Discard', '', 'Throws away unsaved changes and puts the shelf back to the last save.'],

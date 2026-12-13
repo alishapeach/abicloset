@@ -45,6 +45,10 @@ Upload, then Upload presets:
 Uploads keep their filename as the image name. If that name is already taken,
 the image gets a fresh ID and still shows the filename.
 
+To add many at once, open Upload and paste a list of links, one per line. They
+go up one at a time, in that order. Keep the tab open until it finishes, then
+hit Save. Anything that fails is listed, with a button that copies those links.
+
 ## 4. Check it worked
 
 Open `your-site.netlify.app/.netlify/functions/closet` in a browser.
@@ -96,6 +100,8 @@ With no mouseover, the `title` part is left out.
 - **Names and search:** every image has a name, and Search reads names and
   tags.
 - **Sort:** Custom, Newest or Oldest.
+- **Layout:** Even (same-size boxes in straight lines) or Fitted (packed
+  columns). Each browser remembers its own choice.
 - **Edit mode:** select several images to reorder, tag or delete them.
 - **Buttons:** Upload, Share, Backup, Restore, Name and Mouseover. The `i`
   button explains each one.
